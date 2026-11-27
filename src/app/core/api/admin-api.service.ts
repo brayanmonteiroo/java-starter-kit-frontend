@@ -23,8 +23,17 @@ export class AdminApiService {
     return this.http.get<DashboardStats>(`${this.base}/dashboard/stats`, { params });
   }
 
-  listUsers(page = 0, size = 10): Observable<PageResult<UserAdmin>> {
-    const params = new HttpParams().set('page', page).set('size', size);
+  listUsers(
+    page = 0,
+    size = 10,
+    sort = 'id',
+    direction: 'asc' | 'desc' = 'asc'
+  ): Observable<PageResult<UserAdmin>> {
+    const params = new HttpParams()
+      .set('page', page)
+      .set('size', size)
+      .set('sort', sort)
+      .set('direction', direction);
     return this.http.get<PageResult<UserAdmin>>(`${this.base}/users`, { params });
   }
 

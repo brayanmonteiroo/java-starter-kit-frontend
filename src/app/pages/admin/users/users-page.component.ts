@@ -12,7 +12,6 @@ import { DataTableToolbarComponent } from '../../../shared/components/admin/data
 import {
   TABLE_IMPORTS,
   TableSortDirection,
-  compareSortValues,
 } from '../../../shared/components/ui/table';
 import { ButtonComponent } from '../../../shared/components/ui/button/button.component';
 import { ConfirmModalComponent } from '../../../shared/components/ui/confirm-modal/confirm-modal.component';
@@ -450,29 +449,21 @@ export class UsersPageComponent implements OnInit, OnDestroy {
   onSort(key: UserSortKey, direction: TableSortDirection): void {
     this.sortKey.set(key);
     this.sortDir.set(direction);
+    this.page.set(0);
+    this.reload();
   }
 
   filteredUsers(): UserAdmin[] {
     const q = this.searchQuery().trim().toLowerCase();
-    let list = this.users();
-    if (q) {
-      list = list.filter(
-        (u) =>
-          u.name.toLowerCase().includes(q) ||
-          u.email.toLowerCase().includes(q) ||
-          u.roles.some(
-            (r) => profileLabel(r).toLowerCase().includes(q) || r.toLowerCase().includes(q)
-          )
-      );
-    }
-
-    const key = this.sortKey();
-    const dir = this.sortDir();
-    return [...list].sort((a, b) => {
-      if (key === 'id') return compareSortValues(a.id, b.id, dir);
-      if (key === 'name') return compareSortValues(a.name, b.name, dir);
-      return compareSortValues(this.formatPerfis(a.roles), this.formatPerfis(b.roles), dir);
-    });
+    if (!q) return this.users();
+    return this.users().filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.roles.some(
+          (r) => profileLabel(r).toLowerCase().includes(q) || r.toLowerCase().includes(q)
+        )
+    );
   }
 
   selectedCount(): number {
@@ -584,7 +575,7 @@ export class UsersPageComponent implements OnInit, OnDestroy {
   }
 
   reload(): void {
-    this.api.listUsers(this.page(), this.size()).subscribe({
+    this.api.listUsers(this.page(), this.size(), this.sortKey(), this.sortDir()).subscribe({
       next: (result) => {
         this.users.set(result.items);
         this.total.set(result.total);
