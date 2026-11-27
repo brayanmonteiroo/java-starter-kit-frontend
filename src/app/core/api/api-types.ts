@@ -69,3 +69,33 @@ export interface PageResult<T> {
   page: number;
   size: number;
 }
+
+export interface ActivityFeedItem {
+  id: number;
+  eventType: string;
+  title: string;
+  body: string | null;
+  actorEmail: string | null;
+  occurredAt: string;
+  readAt: string | null;
+}
+
+export interface ActivityFeedPage {
+  items: ActivityFeedItem[];
+  unreadCount: number;
+}
+
+export type BulkJobStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'PARTIAL' | 'FAILED';
+
+export interface BulkJob {
+  id: number;
+  type: string;
+  status: BulkJobStatus;
+  total: number;
+  processed: number;
+  failed: number;
+  errorSummary: string | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+}

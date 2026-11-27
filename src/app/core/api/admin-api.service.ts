@@ -3,7 +3,9 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
+  ActivityFeedPage,
   AuditItem,
+  BulkJob,
   DashboardStats,
   PageResult,
   PermissionItem,
@@ -61,5 +63,24 @@ export class AdminApiService {
   listAudits(page = 0, size = 20): Observable<PageResult<AuditItem>> {
     const params = new HttpParams().set('page', page).set('size', size);
     return this.http.get<PageResult<AuditItem>>(`${this.base}/audits`, { params });
+  }
+
+  activityFeed(limit = 20): Observable<ActivityFeedPage> {
+    const params = new HttpParams().set('limit', limit);
+    return this.http.get<ActivityFeedPage>(`${this.base}/activity-feed`, { params });
+  }
+
+  markActivityFeedRead(): Observable<{ updated: number }> {
+    return this.http.post<{ updated: number }>(`${this.base}/activity-feed/read-all`, {});
+  }
+
+  bulkDeleteUsers(
+    payload: { userIds: number[] } | { selectAll: true; excludeIds?: number[] }
+  ): Observable<{ jobId: number }> {
+    return this.http.post<{ jobId: number }>(`${this.base}/users/bulk-delete`, payload);
+  }
+
+  getJob(id: number): Observable<BulkJob> {
+    return this.http.get<BulkJob>(`${this.base}/jobs/${id}`);
   }
 }

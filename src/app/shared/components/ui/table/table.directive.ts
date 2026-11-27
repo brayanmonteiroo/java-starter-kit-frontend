@@ -1,4 +1,5 @@
 import { Directive } from '@angular/core';
+import { TableSortHeaderComponent } from './table-sort-header.component';
 
 /** Mirrors the Next.js `Table` (`<table class="min-w-full ...">`). */
 @Directive({
@@ -35,10 +36,15 @@ export class TableRowDirective {}
 })
 export class TableCellDirective {}
 
+export { TableSortHeaderComponent } from './table-sort-header.component';
+export type { TableSortDirection } from './table-sort-header.component';
+export { compareSortValues } from './table-sort-header.component';
+
 export const TABLE_IMPORTS = [
   TableDirective,
   TableHeaderDirective,
   TableBodyDirective,
   TableRowDirective,
   TableCellDirective,
+  TableSortHeaderComponent,
 ] as const;

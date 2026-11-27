@@ -2,10 +2,20 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { AdminApiService } from '../../../core/api/admin-api.service';
 import { AuditItem } from '../../../core/api/api-types';
+import {
+  auditEventLabel,
+  auditTargetLabel,
+} from '../../../core/i18n/audit-labels';
 import { PageBreadcrumbComponent } from '../../../shared/components/common/page-breadcrumb/page-breadcrumb.component';
 import { DataTablePaginationComponent } from '../../../shared/components/admin/data-table-pagination.component';
 import { DataTableToolbarComponent } from '../../../shared/components/admin/data-table-toolbar.component';
-import { TABLE_IMPORTS } from '../../../shared/components/ui/table';
+import {
+  TABLE_IMPORTS,
+  TableSortDirection,
+  compareSortValues,
+} from '../../../shared/components/ui/table';
+
+type AuditSortKey = 'when' | 'who' | 'event' | 'target';
 
 @Component({
   selector: 'app-audits-page',
@@ -38,36 +48,68 @@ import { TABLE_IMPORTS } from '../../../shared/components/ui/table';
                   app-table-cell
                   class="h-11 px-5 text-start text-sm font-normal text-gray-500 sm:px-6 dark:text-gray-400"
                 >
-                  Quando
+                  <button
+                    type="button"
+                    app-table-sort-header
+                    [active]="sortKey() === 'when'"
+                    [direction]="sortKey() === 'when' ? sortDir() : null"
+                    (sortChange)="onSort('when', $event)"
+                  >
+                    Quando
+                  </button>
                 </th>
                 <th
                   app-table-cell
                   class="h-11 px-4 text-start text-sm font-normal text-gray-500 dark:text-gray-400"
                 >
-                  Quem
+                  <button
+                    type="button"
+                    app-table-sort-header
+                    [active]="sortKey() === 'who'"
+                    [direction]="sortKey() === 'who' ? sortDir() : null"
+                    (sortChange)="onSort('who', $event)"
+                  >
+                    Quem
+                  </button>
                 </th>
                 <th
                   app-table-cell
                   class="h-11 px-4 text-start text-sm font-normal text-gray-500 dark:text-gray-400"
                 >
-                  Evento
+                  <button
+                    type="button"
+                    app-table-sort-header
+                    [active]="sortKey() === 'event'"
+                    [direction]="sortKey() === 'event' ? sortDir() : null"
+                    (sortChange)="onSort('event', $event)"
+                  >
+                    Evento
+                  </button>
                 </th>
                 <th
                   app-table-cell
                   class="h-11 px-5 text-start text-sm font-normal text-gray-500 sm:px-6 dark:text-gray-400"
                 >
-                  Alvo
+                  <button
+                    type="button"
+                    app-table-sort-header
+                    [active]="sortKey() === 'target'"
+                    [direction]="sortKey() === 'target' ? sortDir() : null"
+                    (sortChange)="onSort('target', $event)"
+                  >
+                    Alvo
+                  </button>
                 </th>
               </tr>
             </thead>
             <tbody app-table-body class="divide-y divide-gray-100 dark:divide-gray-800">
-              @for (item of items(); track item.id) {
+              @for (item of sortedItems(); track item.id) {
                 <tr app-table-row class="transition hover:bg-gray-50/50 dark:hover:bg-white/2">
                   <td
                     app-table-cell
                     class="px-5 py-3.5 text-sm text-gray-700 sm:px-6 dark:text-gray-400"
                   >
-                    {{ item.createdAt | date: 'short' }}
+                    {{ item.createdAt | date: 'dd/MM/yyyy HH:mm' }}
                   </td>
                   <td
                     app-table-cell
@@ -79,13 +121,13 @@ import { TABLE_IMPORTS } from '../../../shared/components/ui/table';
                     app-table-cell
                     class="px-4 py-3.5 text-sm font-medium text-gray-800 dark:text-white/90"
                   >
-                    {{ item.event }}
+                    {{ labelEvent(item.event) }}
                   </td>
                   <td
                     app-table-cell
                     class="px-5 py-3.5 text-sm text-gray-500 sm:px-6 dark:text-gray-400"
                   >
-                    {{ item.auditableType }} #{{ item.auditableId }}
+                    {{ labelTarget(item.auditableType, item.auditableId) }}
                   </td>
                 </tr>
               } @empty {
@@ -121,9 +163,36 @@ export class AuditsPageComponent implements OnInit {
   readonly page = signal(0);
   readonly size = signal(20);
   readonly total = signal(0);
+  readonly sortKey = signal<AuditSortKey>('when');
+  readonly sortDir = signal<TableSortDirection>('desc');
+
+  readonly labelEvent = auditEventLabel;
+  readonly labelTarget = auditTargetLabel;
 
   ngOnInit(): void {
     this.reload();
+  }
+
+  onSort(key: AuditSortKey, direction: TableSortDirection): void {
+    this.sortKey.set(key);
+    this.sortDir.set(direction);
+  }
+
+  sortedItems(): AuditItem[] {
+    const key = this.sortKey();
+    const dir = this.sortDir();
+    return [...this.items()].sort((a, b) => {
+      if (key === 'when') return compareSortValues(a.createdAt, b.createdAt, dir);
+      if (key === 'who') return compareSortValues(a.userEmail, b.userEmail, dir);
+      if (key === 'event') {
+        return compareSortValues(auditEventLabel(a.event), auditEventLabel(b.event), dir);
+      }
+      return compareSortValues(
+        auditTargetLabel(a.auditableType, a.auditableId),
+        auditTargetLabel(b.auditableType, b.auditableId),
+        dir
+      );
+    });
   }
 
   totalPages(): number {

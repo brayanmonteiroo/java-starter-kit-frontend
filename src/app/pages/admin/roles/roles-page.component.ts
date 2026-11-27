@@ -10,10 +10,16 @@ import {
 } from '../../../core/i18n/permission-labels';
 import { PageBreadcrumbComponent } from '../../../shared/components/common/page-breadcrumb/page-breadcrumb.component';
 import { DataTableToolbarComponent } from '../../../shared/components/admin/data-table-toolbar.component';
-import { TABLE_IMPORTS } from '../../../shared/components/ui/table';
+import {
+  TABLE_IMPORTS,
+  TableSortDirection,
+  compareSortValues,
+} from '../../../shared/components/ui/table';
 import { ButtonComponent } from '../../../shared/components/ui/button/button.component';
+import { ConfirmModalComponent } from '../../../shared/components/ui/confirm-modal/confirm-modal.component';
 
 type EditorMode = 'closed' | 'create' | 'edit';
+type RoleSortKey = 'name' | 'users' | 'permissions';
 
 @Component({
   selector: 'app-roles-page',
@@ -24,6 +30,7 @@ type EditorMode = 'closed' | 'create' | 'edit';
     PageBreadcrumbComponent,
     DataTableToolbarComponent,
     ButtonComponent,
+    ConfirmModalComponent,
     ...TABLE_IMPORTS,
   ],
   template: `
@@ -65,19 +72,43 @@ type EditorMode = 'closed' | 'create' | 'edit';
                   app-table-cell
                   class="h-11 px-5 text-start text-sm font-normal text-gray-500 sm:px-6 dark:text-gray-400"
                 >
-                  Perfil
+                  <button
+                    type="button"
+                    app-table-sort-header
+                    [active]="sortKey() === 'name'"
+                    [direction]="sortKey() === 'name' ? sortDir() : null"
+                    (sortChange)="onSort('name', $event)"
+                  >
+                    Perfil
+                  </button>
                 </th>
                 <th
                   app-table-cell
                   class="h-11 px-4 text-start text-sm font-normal text-gray-500 dark:text-gray-400"
                 >
-                  Usuários
+                  <button
+                    type="button"
+                    app-table-sort-header
+                    [active]="sortKey() === 'users'"
+                    [direction]="sortKey() === 'users' ? sortDir() : null"
+                    (sortChange)="onSort('users', $event)"
+                  >
+                    Usuários
+                  </button>
                 </th>
                 <th
                   app-table-cell
                   class="h-11 px-4 text-start text-sm font-normal text-gray-500 dark:text-gray-400"
                 >
-                  Permissões
+                  <button
+                    type="button"
+                    app-table-sort-header
+                    [active]="sortKey() === 'permissions'"
+                    [direction]="sortKey() === 'permissions' ? sortDir() : null"
+                    (sortChange)="onSort('permissions', $event)"
+                  >
+                    Permissões
+                  </button>
                 </th>
                 <th
                   app-table-cell
@@ -88,7 +119,7 @@ type EditorMode = 'closed' | 'create' | 'edit';
               </tr>
             </thead>
             <tbody app-table-body class="divide-y divide-gray-100 dark:divide-gray-800">
-              @for (perfil of perfis(); track perfil.id) {
+              @for (perfil of sortedPerfis(); track perfil.id) {
                 <tr app-table-row class="transition hover:bg-gray-50/50 dark:hover:bg-white/2">
                   <td app-table-cell class="px-5 py-3.5 sm:px-6">
                     <span class="block text-sm font-medium text-gray-800 dark:text-white/90">
@@ -253,17 +284,34 @@ type EditorMode = 'closed' | 'create' | 'edit';
           </div>
         </div>
       }
+
+      <app-confirm-modal
+        [open]="confirmOpen()"
+        [title]="confirmTitle()"
+        [message]="confirmMessage()"
+        confirmLabel="Excluir"
+        cancelLabel="Cancelar"
+        variant="danger"
+        (confirm)="onConfirmAccepted()"
+        (cancel)="closeConfirm()"
+      />
     </div>
   `,
 })
 export class RolesPageComponent implements OnInit {
   private readonly api = inject(AdminApiService);
+  private pendingDeleteId: number | null = null;
 
   readonly perfis = signal<RoleAdmin[]>([]);
   readonly permissions = signal<PermissionItem[]>([]);
   readonly mode = signal<EditorMode>('closed');
   readonly error = signal<string | null>(null);
   readonly editingId = signal<number | null>(null);
+  readonly confirmOpen = signal(false);
+  readonly confirmTitle = signal('Excluir perfil');
+  readonly confirmMessage = signal('');
+  readonly sortKey = signal<RoleSortKey>('name');
+  readonly sortDir = signal<TableSortDirection>('asc');
 
   selected = new Set<number>();
   formName = '';
@@ -289,6 +337,23 @@ export class RolesPageComponent implements OnInit {
 
   labelPerfil = profileLabel;
   labelPermissao = permissionLabel;
+
+  onSort(key: RoleSortKey, direction: TableSortDirection): void {
+    this.sortKey.set(key);
+    this.sortDir.set(direction);
+  }
+
+  sortedPerfis(): RoleAdmin[] {
+    const key = this.sortKey();
+    const dir = this.sortDir();
+    return [...this.perfis()].sort((a, b) => {
+      if (key === 'name') {
+        return compareSortValues(profileLabel(a.name), profileLabel(b.name), dir);
+      }
+      if (key === 'users') return compareSortValues(a.userCount, b.userCount, dir);
+      return compareSortValues(a.permissions.length, b.permissions.length, dir);
+    });
+  }
 
   reload(): void {
     this.api.listRoles().subscribe({
@@ -349,10 +414,24 @@ export class RolesPageComponent implements OnInit {
   }
 
   remove(perfil: RoleAdmin): void {
-    if (!confirm(`Excluir o perfil "${profileLabel(perfil.name)}"?`)) {
-      return;
-    }
-    this.api.deleteRole(perfil.id).subscribe({
+    this.pendingDeleteId = perfil.id;
+    this.confirmTitle.set('Excluir perfil');
+    this.confirmMessage.set(
+      `Excluir o perfil "${profileLabel(perfil.name)}"? Esta ação não pode ser desfeita.`
+    );
+    this.confirmOpen.set(true);
+  }
+
+  closeConfirm(): void {
+    this.confirmOpen.set(false);
+    this.pendingDeleteId = null;
+  }
+
+  onConfirmAccepted(): void {
+    const id = this.pendingDeleteId;
+    this.closeConfirm();
+    if (id == null) return;
+    this.api.deleteRole(id).subscribe({
       next: () => this.reload(),
       error: () => this.error.set('Não foi possível excluir o perfil'),
     });

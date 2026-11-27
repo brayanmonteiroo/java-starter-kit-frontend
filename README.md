@@ -21,12 +21,14 @@ Projeto Compose: `java-starter-kit-frontend` (separado do backend na extensão D
 
 ```bash
 cp .env.example .env
-docker compose -f compose.dev.yaml up --build --watch
+docker compose -f compose.dev.yaml up --build
 ```
 
 App: http://localhost:4200
 
-`--watch` sincroniza o código no container (padrão do [guia Angular Docker](https://docs.docker.com/guides/angular/)).
+Hot reload vem no `up`: o código é bind-mountado e o `ng serve` observa mudanças (`--poll`). Não precisa de `--watch` no dia a dia.
+
+`--watch` só é útil quando mudar `package.json` / `package-lock.json` (rebuild da imagem). Alternativa: `docker compose -f compose.dev.yaml up --build --watch`.
 
 ```bash
 docker compose -f compose.dev.yaml logs -f web

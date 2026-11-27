@@ -1,17 +1,30 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { Subscription, interval, switchMap, takeWhile, catchError, of } from 'rxjs';
 import { AdminApiService } from '../../../core/api/admin-api.service';
-import { RoleAdmin, UserAdmin } from '../../../core/api/api-types';
+import { AuthService } from '../../../core/api/auth.service';
+import { BulkJob, RoleAdmin, UserAdmin } from '../../../core/api/api-types';
 import { profileLabel } from '../../../core/i18n/permission-labels';
 import { PageBreadcrumbComponent } from '../../../shared/components/common/page-breadcrumb/page-breadcrumb.component';
 import { DataTablePaginationComponent } from '../../../shared/components/admin/data-table-pagination.component';
 import { DataTableToolbarComponent } from '../../../shared/components/admin/data-table-toolbar.component';
-import { TABLE_IMPORTS } from '../../../shared/components/ui/table';
+import {
+  TABLE_IMPORTS,
+  TableSortDirection,
+  compareSortValues,
+} from '../../../shared/components/ui/table';
 import { ButtonComponent } from '../../../shared/components/ui/button/button.component';
+import { ConfirmModalComponent } from '../../../shared/components/ui/confirm-modal/confirm-modal.component';
 import { userInitials } from '../../../shared/utils/user-initials';
 
 type EditorMode = 'closed' | 'create' | 'edit';
+type SelectionMode = 'page' | 'all';
+type ConfirmAction =
+  | { kind: 'delete-one'; userId: number }
+  | { kind: 'bulk-delete-page'; userIds: number[] }
+  | { kind: 'bulk-delete-all'; excludeIds: number[] };
+type UserSortKey = 'id' | 'name' | 'roles';
 
 @Component({
   selector: 'app-users-page',
@@ -23,6 +36,7 @@ type EditorMode = 'closed' | 'create' | 'edit';
     DataTablePaginationComponent,
     DataTableToolbarComponent,
     ButtonComponent,
+    ConfirmModalComponent,
     ...TABLE_IMPORTS,
   ],
   template: `
@@ -40,6 +54,18 @@ type EditorMode = 'closed' | 'create' | 'edit';
           [searchQuery]="searchQuery()"
           (searchQueryChange)="searchQuery.set($event)"
         >
+          @if (selectedCount() > 0) {
+            <button
+              app-button
+              variant="unstyled"
+              type="button"
+              class="inline-flex h-10 items-center justify-center gap-2 rounded-[10px] border border-error-300 px-4 text-sm font-medium text-error-600 transition hover:bg-error-50 dark:border-error-500/40 dark:text-error-400 dark:hover:bg-error-500/10"
+              [disabled]="bulkBusy()"
+              (click)="bulkDelete()"
+            >
+              Excluir selecionados ({{ selectedCount() }})
+            </button>
+          }
           <button
             app-button
             variant="unstyled"
@@ -62,6 +88,39 @@ type EditorMode = 'closed' | 'create' | 'edit';
         @if (error()) {
           <p class="px-6 pb-2 text-sm text-error-500">{{ error() }}</p>
         }
+        @if (bulkMessage()) {
+          <p class="px-6 pb-2 text-sm text-gray-600 dark:text-gray-300">{{ bulkMessage() }}</p>
+        }
+
+        @if (showSelectAllBanner()) {
+          <div
+            class="flex flex-wrap items-center gap-2 border-b border-gray-100 bg-brand-25 px-5 py-2.5 text-sm text-gray-700 sm:px-6 dark:border-gray-800 dark:bg-brand-500/10 dark:text-gray-300"
+          >
+            @if (selectionMode() === 'all') {
+              <span>
+                {{ selectedCount() }} usuário(s) selecionado(s) em todas as páginas.
+              </span>
+              <button
+                type="button"
+                class="font-medium text-brand-600 hover:underline dark:text-brand-400"
+                (click)="clearSelectionState()"
+              >
+                Limpar seleção
+              </button>
+            } @else {
+              <span>
+                Todos os {{ filteredUsers().length }} desta página estão selecionados.
+              </span>
+              <button
+                type="button"
+                class="font-medium text-brand-600 hover:underline dark:text-brand-400"
+                (click)="selectAllAcrossPages()"
+              >
+                Selecionar todos os {{ total() }} usuários
+              </button>
+            }
+          </div>
+        }
 
         <div class="w-full overflow-x-auto">
           <table app-table class="min-w-full">
@@ -69,15 +128,58 @@ type EditorMode = 'closed' | 'create' | 'edit';
               <tr app-table-row>
                 <th
                   app-table-cell
+                  class="h-11 w-12 px-5 text-start sm:px-6"
+                >
+                  <input
+                    type="checkbox"
+                    class="size-4 rounded border-gray-300"
+                    [checked]="allVisibleSelected()"
+                    [indeterminate]="someVisibleSelected() && !allVisibleSelected()"
+                    (change)="toggleAllVisible($event)"
+                    aria-label="Selecionar todos nesta página"
+                  />
+                </th>
+                <th
+                  app-table-cell
+                  class="h-11 w-16 px-3 text-start text-sm font-normal text-gray-500 dark:text-gray-400"
+                >
+                  <button
+                    type="button"
+                    app-table-sort-header
+                    [active]="sortKey() === 'id'"
+                    [direction]="sortKey() === 'id' ? sortDir() : null"
+                    (sortChange)="onSort('id', $event)"
+                  >
+                    ID
+                  </button>
+                </th>
+                <th
+                  app-table-cell
                   class="h-11 px-5 text-start text-sm font-normal text-gray-500 sm:px-6 dark:text-gray-400"
                 >
-                  Usuário
+                  <button
+                    type="button"
+                    app-table-sort-header
+                    [active]="sortKey() === 'name'"
+                    [direction]="sortKey() === 'name' ? sortDir() : null"
+                    (sortChange)="onSort('name', $event)"
+                  >
+                    Usuário
+                  </button>
                 </th>
                 <th
                   app-table-cell
                   class="h-11 px-4 text-start text-sm font-normal text-gray-500 dark:text-gray-400"
                 >
-                  Perfis
+                  <button
+                    type="button"
+                    app-table-sort-header
+                    [active]="sortKey() === 'roles'"
+                    [direction]="sortKey() === 'roles' ? sortDir() : null"
+                    (sortChange)="onSort('roles', $event)"
+                  >
+                    Perfis
+                  </button>
                 </th>
                 <th
                   app-table-cell
@@ -90,6 +192,21 @@ type EditorMode = 'closed' | 'create' | 'edit';
             <tbody app-table-body class="divide-y divide-gray-100 dark:divide-gray-800">
               @for (user of filteredUsers(); track user.id) {
                 <tr app-table-row class="transition hover:bg-gray-50/50 dark:hover:bg-white/2">
+                  <td app-table-cell class="px-5 py-3.5 sm:px-6">
+                    <input
+                      type="checkbox"
+                      class="size-4 rounded border-gray-300"
+                      [checked]="isRowSelected(user.id)"
+                      (change)="toggleSelected(user.id, $event)"
+                      [attr.aria-label]="'Selecionar ' + user.name"
+                    />
+                  </td>
+                  <td
+                    app-table-cell
+                    class="px-3 py-3.5 text-sm tabular-nums text-gray-500 dark:text-gray-400"
+                  >
+                    {{ user.id }}
+                  </td>
                   <td app-table-cell class="px-5 py-3.5 sm:px-6">
                     <div class="flex items-center gap-3">
                       <span
@@ -156,7 +273,7 @@ type EditorMode = 'closed' | 'create' | 'edit';
                 <tr app-table-row>
                   <td
                     app-table-cell
-                    colspan="3"
+                    colspan="5"
                     class="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
                   >
                     Nenhum usuário encontrado.
@@ -272,21 +389,45 @@ type EditorMode = 'closed' | 'create' | 'edit';
           </div>
         </div>
       }
+
+      <app-confirm-modal
+        [open]="confirmOpen()"
+        [title]="confirmTitle()"
+        [message]="confirmMessage()"
+        confirmLabel="Excluir"
+        cancelLabel="Cancelar"
+        variant="danger"
+        (confirm)="onConfirmAccepted()"
+        (cancel)="closeConfirm()"
+      />
     </div>
   `,
 })
-export class UsersPageComponent implements OnInit {
+export class UsersPageComponent implements OnInit, OnDestroy {
   private readonly api = inject(AdminApiService);
+  private readonly auth = inject(AuthService);
+  private jobPollSub?: Subscription;
+  private pendingConfirm: ConfirmAction | null = null;
 
   readonly users = signal<UserAdmin[]>([]);
   readonly perfis = signal<RoleAdmin[]>([]);
   readonly error = signal<string | null>(null);
+  readonly bulkMessage = signal<string | null>(null);
+  readonly bulkBusy = signal(false);
+  readonly selectionMode = signal<SelectionMode>('page');
+  readonly selectedIds = signal<Set<number>>(new Set());
+  readonly excludedIds = signal<Set<number>>(new Set());
   readonly mode = signal<EditorMode>('closed');
   readonly editingId = signal<number | null>(null);
   readonly page = signal(0);
   readonly size = signal(10);
   readonly total = signal(0);
   readonly searchQuery = signal('');
+  readonly confirmOpen = signal(false);
+  readonly confirmTitle = signal('Confirmar exclusão');
+  readonly confirmMessage = signal('');
+  readonly sortKey = signal<UserSortKey>('id');
+  readonly sortDir = signal<TableSortDirection>('asc');
 
   form: { name: string; email: string; password: string; roleId: number | null } = {
     name: '',
@@ -302,15 +443,120 @@ export class UsersPageComponent implements OnInit {
     this.api.listRoles().subscribe({ next: (r) => this.perfis.set(r) });
   }
 
+  ngOnDestroy(): void {
+    this.jobPollSub?.unsubscribe();
+  }
+
+  onSort(key: UserSortKey, direction: TableSortDirection): void {
+    this.sortKey.set(key);
+    this.sortDir.set(direction);
+  }
+
   filteredUsers(): UserAdmin[] {
     const q = this.searchQuery().trim().toLowerCase();
-    if (!q) return this.users();
-    return this.users().filter(
-      (u) =>
-        u.name.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        u.roles.some((r) => profileLabel(r).toLowerCase().includes(q) || r.toLowerCase().includes(q))
+    let list = this.users();
+    if (q) {
+      list = list.filter(
+        (u) =>
+          u.name.toLowerCase().includes(q) ||
+          u.email.toLowerCase().includes(q) ||
+          u.roles.some(
+            (r) => profileLabel(r).toLowerCase().includes(q) || r.toLowerCase().includes(q)
+          )
+      );
+    }
+
+    const key = this.sortKey();
+    const dir = this.sortDir();
+    return [...list].sort((a, b) => {
+      if (key === 'id') return compareSortValues(a.id, b.id, dir);
+      if (key === 'name') return compareSortValues(a.name, b.name, dir);
+      return compareSortValues(this.formatPerfis(a.roles), this.formatPerfis(b.roles), dir);
+    });
+  }
+
+  selectedCount(): number {
+    if (this.selectionMode() === 'all') {
+      const me = this.auth.currentUser()?.id;
+      let excluded = this.excludedIds().size;
+      if (me != null && !this.excludedIds().has(me)) {
+        excluded += 1;
+      }
+      return Math.max(0, this.total() - excluded);
+    }
+    return this.selectedIds().size;
+  }
+
+  isRowSelected(id: number): boolean {
+    if (this.selectionMode() === 'all') {
+      return !this.excludedIds().has(id);
+    }
+    return this.selectedIds().has(id);
+  }
+
+  showSelectAllBanner(): boolean {
+    if (this.selectionMode() === 'all') {
+      return this.selectedCount() > 0;
+    }
+    return (
+      this.total() > this.size() &&
+      this.filteredUsers().length > 0 &&
+      this.allVisibleSelected()
     );
+  }
+
+  selectAllAcrossPages(): void {
+    this.selectionMode.set('all');
+    this.selectedIds.set(new Set());
+    this.excludedIds.set(new Set());
+  }
+
+  clearSelectionState(): void {
+    this.selectionMode.set('page');
+    this.selectedIds.set(new Set());
+    this.excludedIds.set(new Set());
+  }
+
+  allVisibleSelected(): boolean {
+    const visible = this.filteredUsers();
+    return visible.length > 0 && visible.every((u) => this.isRowSelected(u.id));
+  }
+
+  someVisibleSelected(): boolean {
+    return this.filteredUsers().some((u) => this.isRowSelected(u.id));
+  }
+
+  toggleSelected(id: number, event: Event): void {
+    const checked = (event.target as HTMLInputElement).checked;
+    if (this.selectionMode() === 'all') {
+      const next = new Set(this.excludedIds());
+      if (checked) next.delete(id);
+      else next.add(id);
+      this.excludedIds.set(next);
+      return;
+    }
+    const next = new Set(this.selectedIds());
+    if (checked) next.add(id);
+    else next.delete(id);
+    this.selectedIds.set(next);
+  }
+
+  toggleAllVisible(event: Event): void {
+    const checked = (event.target as HTMLInputElement).checked;
+    if (this.selectionMode() === 'all') {
+      this.selectionMode.set('page');
+      this.excludedIds.set(new Set());
+      if (!checked) {
+        this.selectedIds.set(new Set());
+        return;
+      }
+    }
+    const next = new Set(this.selectedIds());
+    for (const u of this.filteredUsers()) {
+      if (checked) next.add(u.id);
+      else next.delete(u.id);
+    }
+    this.selectedIds.set(next);
   }
 
   totalPages(): number {
@@ -416,11 +662,147 @@ export class UsersPageComponent implements OnInit {
   }
 
   remove(id: number): void {
-    if (!confirm('Excluir este usuário?')) return;
-    this.api.deleteUser(id).subscribe({
-      next: () => this.reload(),
-      error: () => this.error.set('Falha ao excluir usuário'),
+    this.openConfirm(
+      {
+        kind: 'delete-one',
+        userId: id,
+      },
+      'Excluir usuário',
+      'Esta ação não pode ser desfeita. Deseja excluir este usuário?'
+    );
+  }
+
+  bulkDelete(): void {
+    const count = this.selectedCount();
+    if (count <= 0) return;
+
+    if (this.selectionMode() === 'all') {
+      this.openConfirm(
+        { kind: 'bulk-delete-all', excludeIds: [...this.excludedIds()] },
+        'Excluir selecionados',
+        `Excluir ${count} usuário(s) em todas as páginas? A exclusão roda em segundo plano.`
+      );
+      return;
+    }
+
+    const ids = [...this.selectedIds()];
+    this.openConfirm(
+      { kind: 'bulk-delete-page', userIds: ids },
+      'Excluir selecionados',
+      `Excluir ${ids.length} usuário(s) selecionado(s)? A exclusão roda em segundo plano.`
+    );
+  }
+
+  closeConfirm(): void {
+    this.confirmOpen.set(false);
+    this.pendingConfirm = null;
+  }
+
+  onConfirmAccepted(): void {
+    const action = this.pendingConfirm;
+    this.closeConfirm();
+    if (!action) return;
+
+    if (action.kind === 'delete-one') {
+      this.api.deleteUser(action.userId).subscribe({
+        next: () => {
+          this.clearSelection([action.userId]);
+          this.reload();
+        },
+        error: () => this.error.set('Falha ao excluir usuário'),
+      });
+      return;
+    }
+
+    this.bulkBusy.set(true);
+    this.bulkMessage.set('Enfileirando exclusão em massa…');
+    this.error.set(null);
+
+    const request$ =
+      action.kind === 'bulk-delete-all'
+        ? this.api.bulkDeleteUsers({
+            selectAll: true,
+            excludeIds: action.excludeIds,
+          })
+        : this.api.bulkDeleteUsers({ userIds: action.userIds });
+
+    request$.subscribe({
+      next: ({ jobId }) => {
+        this.bulkMessage.set(`Job #${jobId} em andamento…`);
+        this.pollJob(jobId);
+      },
+      error: (err: { error?: { detail?: string; title?: string } }) => {
+        this.bulkBusy.set(false);
+        this.bulkMessage.set(null);
+        const detail = err?.error?.detail?.trim();
+        this.error.set(
+          detail || 'Falha ao enfileirar exclusão em massa'
+        );
+      },
     });
+  }
+
+  private openConfirm(action: ConfirmAction, title: string, message: string): void {
+    this.pendingConfirm = action;
+    this.confirmTitle.set(title);
+    this.confirmMessage.set(message);
+    this.confirmOpen.set(true);
+  }
+
+  private pollJob(jobId: number): void {
+    this.jobPollSub?.unsubscribe();
+    this.jobPollSub = interval(1500)
+      .pipe(
+        switchMap(() =>
+          this.api.getJob(jobId).pipe(
+            catchError(() => of(null))
+          )
+        ),
+        takeWhile((job) => !!job && !this.isTerminal(job), true)
+      )
+      .subscribe((job) => {
+        if (!job) {
+          this.bulkBusy.set(false);
+          this.error.set('Falha ao consultar status do job');
+          return;
+        }
+        this.bulkMessage.set(
+          `Job #${job.id}: ${job.status} (${job.processed}/${job.total}` +
+            (job.failed ? `, falhas: ${job.failed}` : '') +
+            ')'
+        );
+        if (this.isTerminal(job)) {
+          this.bulkBusy.set(false);
+          this.clearSelectionState();
+          this.reload();
+          if (job.status === 'COMPLETED') {
+            this.bulkMessage.set(`Exclusão concluída: ${job.processed} usuário(s).`);
+          } else if (job.status === 'PARTIAL') {
+            this.bulkMessage.set(
+              `Exclusão parcial: ${job.processed} ok, ${job.failed} falha(s).`
+            );
+          } else {
+            this.error.set(job.errorSummary || 'Exclusão em massa falhou');
+            this.bulkMessage.set(null);
+          }
+        }
+      });
+  }
+
+  private isTerminal(job: BulkJob): boolean {
+    return job.status === 'COMPLETED' || job.status === 'PARTIAL' || job.status === 'FAILED';
+  }
+
+  private clearSelection(ids: number[]): void {
+    if (this.selectionMode() === 'all') {
+      const next = new Set(this.excludedIds());
+      for (const id of ids) next.add(id);
+      this.excludedIds.set(next);
+      return;
+    }
+    const next = new Set(this.selectedIds());
+    for (const id of ids) next.delete(id);
+    this.selectedIds.set(next);
   }
 
   formatPerfis(names: string[]): string {

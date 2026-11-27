@@ -1,6 +1,5 @@
-# Dev alinhado ao guia oficial Angular + Compose Watch:
-# https://docs.docker.com/guides/angular/
-# https://docs.docker.com/compose/how-tos/file-watch/
+# Dev com hot reload no `up` (bind mount + ng serve).
+# Guia Angular Docker: https://docs.docker.com/guides/angular/
 name: java-starter-kit-frontend
 
 services:
@@ -12,24 +11,29 @@ services:
       target: dev
     ports:
       - "4200:4200"
+    environment:
+      # Garante detecção de mudanças via bind mount no Docker
+      CHOKIDAR_USEPOLLING: "true"
+      WATCHPACK_POLLING: "true"
+    volumes:
+      # Código do host → hot reload sem precisar de `compose --watch`
+      - .:/app
+      # node_modules da imagem (npm ci no build); não sobrescrever com o host
+      - web_node_modules:/app/node_modules
+      - web_angular_cache:/app/.angular
     develop:
       watch:
-        # Sync do código (sem bind mount de node_modules — recomendação Docker)
-        - path: .
-          target: /app
-          action: sync
-          ignore:
-            - node_modules/
-            - .angular/
-            - dist/
-        # Mudança de dependências → rebuild da imagem
+        # Troca de deps ainda exige rebuild da imagem
         - path: package.json
           action: rebuild
         - path: package-lock.json
           action: rebuild
-        - path: angular.json
-          target: /app/angular.json
-          action: sync+restart
 
-# Uso: docker compose -f compose.dev.yaml up --build --watch
-#  ou: docker compose -f compose.dev.yaml watch
+volumes:
+  web_node_modules:
+  web_angular_cache:
+
+# Uso diário (hot reload já ativo):
+#   docker compose -f compose.dev.yaml up --build
+# Após mudar package.json / lock (ou com --watch):
+#   docker compose -f compose.dev.yaml up --build --watch

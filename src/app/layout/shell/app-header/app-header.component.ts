@@ -2,12 +2,11 @@ import { CommonModule } from '@angular/common';
 import { Component } from '@angular/core';
 import { RouterModule } from '@angular/router';
 import { ThemeToggleButtonComponent } from '../../../shared/components/common/theme-toggle/theme-toggle-button.component';
-// import { NotificationDropdownComponent } from '../../header/notification-dropdown/notification-dropdown.component';
+import { NotificationDropdownComponent } from '../../header/notification-dropdown/notification-dropdown.component';
 import { UserDropdownComponent } from '../../header/user-dropdown/user-dropdown.component';
 import { SidebarService } from '../../../core/services/sidebar.service';
 
 import { ButtonComponent } from '../../../shared/components/ui/button/button.component';
-// import { InputDirective } from '../../../shared/components/ui/input/input.directive';
 
 @Component({
   selector: 'app-header',
@@ -16,7 +15,7 @@ import { ButtonComponent } from '../../../shared/components/ui/button/button.com
     CommonModule,
     RouterModule,
     ThemeToggleButtonComponent,
-    // NotificationDropdownComponent,
+    NotificationDropdownComponent,
     UserDropdownComponent,
   ],
   templateUrl: './app-header.component.html',
